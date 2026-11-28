@@ -1,8 +1,6 @@
 <div align="center">
 
-# Switchboard
-
-**Run your coding agents from anywhere. Even by voice.**
+<img src="assets/banner.png" alt="Switchboard: run your coding agents from anywhere, even by voice" width="100%">
 
 Start, monitor and steer **Claude Code** and **Codex** sessions on your Mac from your phone,
 through the Claude app, using the Model Context Protocol.
