@@ -46,7 +46,7 @@ flowchart LR
     A["Claude app<br/>(voice or text)"] -->|HTTPS| B["claude.ai<br/>MCP connector"]
     B -->|OAuth bearer| C["Cloudflare Tunnel"]
     C --> D["Switchboard<br/>127.0.0.1:8787"]
-    D -->|rex send / capture| E["Rex session<br/>agent · project · id"]
+    D -->|rex send / capture| E["Rex session"]
     D -->|session.select| F["Rex app"]
     F -. shows .- E
     E --> G["claude / codex"]
@@ -216,7 +216,7 @@ Switchboard gives whoever is signed in control over coding agents on your machin
 ```bash
 npm run dev          # tsc --watch
 npm test             # vitest: screen detection, menu navigation, project resolution
-rex ls               # sessions are labelled "<agent> · <label or project> · <id>"
+rex ls               # Rex names sessions itself; ~/.switchboard/sessions.json maps ids to Rex session ids
 rex capture -b <block> --trim   # block ids are in ~/.switchboard/sessions.json
 tail -f ~/.switchboard/events/*.jsonl   # hook events as they arrive
 ```
