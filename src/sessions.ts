@@ -2,13 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { STATE_DIR } from "./config.js";
-import * as tmux from "./tmux.js";
+import * as rex from "./rex.js";
 import { classifyPane, extractPrompt, type Status } from "./status.js";
 import { type Agent, launchCommand, readClaudeTranscript, shq } from "./agents/index.js";
 
 export interface SessionMeta {
-  id: string;            // short id, also tmux name suffix
-  tmux: string;          // tmux session name
+  id: string;            // short id, shown to the user and used by hooks (SB_SESSION_ID)
+  rex: rex.RexTarget;    // Rex session and the terminal block running the agent
   agent: Agent;
   cwd: string;
   project: string;
@@ -78,12 +78,12 @@ function isCodexSideTurn(e: HookEvent): boolean {
 export async function find(ref: string): Promise<SessionMeta> {
   const all = Object.values(load());
   const r = ref.toLowerCase().trim();
-  const hits = all.filter((s) => s.id === r || s.tmux === r || s.label?.toLowerCase() === r);
+  const hits = all.filter((s) => s.id === r || s.label?.toLowerCase() === r);
   if (hits.length === 1) return hits[0];
   const fuzzy = all.filter((s) => [s.id, s.label ?? "", s.project, `${s.agent} ${s.project}`]
     .some((v) => v.toLowerCase().includes(r)));
   const live = [];
-  for (const s of fuzzy) if (await tmux.hasSession(s.tmux)) live.push(s);
+  for (const s of fuzzy) if (await rex.hasSession(s.rex)) live.push(s);
   const pool = live.length ? live : fuzzy;
   if (pool.length === 1) return pool[0];
   if (pool.length > 1) {
@@ -97,18 +97,20 @@ export async function start(o: {
   agent: Agent; cwd: string; prompt?: string; model?: string; label?: string; skipPermissions?: boolean;
 }): Promise<SessionMeta> {
   const id = crypto.randomBytes(2).toString("hex");
-  const meta: SessionMeta = {
-    id, tmux: `${tmux.PREFIX}${id}`, agent: o.agent, cwd: o.cwd, project: path.basename(o.cwd),
-    label: o.label?.toLowerCase(), createdAt: Date.now(), initialPrompt: o.prompt,
-  };
+  const project = path.basename(o.cwd);
+  const label = o.label?.toLowerCase();
   const cmd = launchCommand(o.agent, { id, prompt: o.prompt, model: o.model, skipPermissions: o.skipPermissions });
-  const env = {
-    SB_SESSION_ID: id,
-    PATH: [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", `${process.env.HOME}/.local/bin`].filter(Boolean).join(":"),
+  // Rex runs the command through the user's login shell, so their normal env (nvm, API keys, etc.) is present.
+  // Rex can't set env vars on a terminal, so the hook variables are exported here.
+  const script = [
+    `export SB_SESSION_ID=${shq(id)} SB_STATE_DIR=${shq(STATE_DIR)}`,
+    `export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"`,
+    `exec ${cmd}`,
+  ].join("; ");
+  const target = await rex.newSession(`${o.agent} · ${label ?? project} · ${id}`, o.cwd, ["/bin/sh", "-c", script]);
+  const meta: SessionMeta = {
+    id, rex: target, agent: o.agent, cwd: o.cwd, project, label, createdAt: Date.now(), initialPrompt: o.prompt,
   };
-  // Run through the user's login shell so their normal env (nvm, API keys, etc.) is present.
-  const shell = process.env.SHELL || "/bin/zsh";
-  await tmux.newSession(meta.tmux, o.cwd, `${shell} -lc ${shq(cmd)}`, env);
   const all = load(); all[id] = meta; save(all);
   if (o.prompt) recordInput(id, "start");
   return meta;
@@ -129,16 +131,16 @@ export async function view(meta: SessionMeta): Promise<SessionView> {
   if (meta.agent === "claude" && v.transcriptPath) {
     v.lastAssistantMessage = readClaudeTranscript(v.transcriptPath, 1)[0] ?? v.lastAssistantMessage;
   }
-  if (!(await tmux.hasSession(meta.tmux))) return v;
-  const info = await tmux.paneInfo(meta.tmux);
+  if (!meta.rex || !(await rex.hasSession(meta.rex))) return v;
+  const info = await rex.paneInfo(meta.rex);
   if (info.dead) return v;
-  const screen = await tmux.capture(meta.tmux);
+  const screen = await rex.capture(meta.rex);
   v.status = screen.trim() === "" ? "starting" : classifyPane(screen);
   if (v.status === "needs_approval") v.pendingPrompt = extractPrompt(screen);
   return v;
 }
 
-/** All known sessions, plus any orphan sb-* tmux sessions; drops dead entries older than a day. */
+/** All known sessions; drops dead entries older than a day. */
 export async function list(includeExited = false): Promise<SessionView[]> {
   const all = load();
   const views: SessionView[] = [];
@@ -153,7 +155,7 @@ export async function list(includeExited = false): Promise<SessionView[]> {
 }
 
 export async function kill(meta: SessionMeta) {
-  if (await tmux.hasSession(meta.tmux)) await tmux.killSession(meta.tmux);
+  if (meta.rex && (await rex.hasSession(meta.rex))) await rex.killSession(meta.rex);
   const all = load(); delete all[meta.id]; save(all);
   await new Promise((r) => setTimeout(r, 1500)); // let the agent's SessionEnd hook land before deleting its event log
   for (const f of [path.join(EVENTS_DIR, `${meta.id}.jsonl`), path.join(STATE_DIR, "sessions", `${meta.id}.claude-settings.json`)])

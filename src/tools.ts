@@ -1,8 +1,7 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import * as sessions from "./sessions.js";
-import * as tmux from "./tmux.js";
-import * as ghostty from "./ghostty.js";
+import * as rex from "./rex.js";
 import { listProjects, resolveProject } from "./projects.js";
 import { approvalKeys } from "./agents/index.js";
 import { stripAnsi, parseMenu, pickOption, menuKeys } from "./status.js";
@@ -55,7 +54,7 @@ export function registerTools(server: McpServer) {
   }));
 
   server.registerTool("start_session", {
-    description: "Start a new Claude Code or Codex session in a project, inside tmux. It runs headless unless show_window is true. " +
+    description: "Start a new Claude Code or Codex session in a project, in its own Rex session. It runs in the background unless show_window is true. " +
       "Project can be a spoken name like 'my app'.",
     inputSchema: {
       agent: z.enum(["claude", "codex"]),
@@ -63,7 +62,7 @@ export function registerTools(server: McpServer) {
       prompt: z.string().optional().describe("First task to give the agent"),
       model: z.string().optional(),
       label: z.string().optional().describe("Short nickname to refer to this session by voice"),
-      show_window: z.boolean().optional().describe("Also open a Ghostty window on the Mac (default false; use show_session later to open one)"),
+      show_window: z.boolean().optional().describe("Also show it in the Rex app on the Mac (default false; use show_session later to show it)"),
       skip_permissions: z.boolean().optional().describe("Run without approval prompts. Only if the user explicitly asks."),
     },
   }, safe(async (a) => {
@@ -71,8 +70,8 @@ export function registerTools(server: McpServer) {
     const meta = await sessions.start({ agent: a.agent, cwd, prompt: a.prompt, model: a.model, label: a.label, skipPermissions: a.skip_permissions });
     let win = "";
     if (a.show_window === true) {
-      try { await ghostty.showSession(meta.tmux, cwd); win = " Opened in Ghostty."; }
-      catch (e) { win = ` (Could not open Ghostty window: ${(e as Error).message.split("\n")[0]})`; }
+      try { await rex.showSession(meta.rex); win = " Showing it in Rex."; }
+      catch (e) { win = ` (Could not show it in Rex: ${(e as Error).message.split("\n")[0]})`; }
     }
     return text(`Started ${a.agent} session ${meta.id} in ${meta.project}.${win}` +
       (a.prompt ? " Prompt sent." : " Waiting for a prompt."));
@@ -92,9 +91,9 @@ export function registerTools(server: McpServer) {
     if (v.status === "needs_approval" && !force)
       throw new Error(`Session ${s.id} is showing a dialog, so typing would answer it instead:\n${v.pendingPrompt ?? ""}\n` +
         "Use respond to answer it first (or force=true).");
-    if (message.includes("\n")) await tmux.pasteText(s.tmux, message);
-    else await tmux.sendText(s.tmux, message);
-    if (submit !== false) { await sleep(200); await tmux.sendKeys(s.tmux, "Enter"); sessions.recordInput(s.id, "prompt"); }
+    if (message.includes("\n")) await rex.pasteText(s.rex, message);
+    else await rex.sendText(s.rex, message);
+    if (submit !== false) { await sleep(200); await rex.sendKeys(s.rex, "Enter"); sessions.recordInput(s.id, "prompt"); }
     return text(`Sent to ${s.id} (${s.agent} in ${s.project}).`);
   }));
 
@@ -104,7 +103,7 @@ export function registerTools(server: McpServer) {
     inputSchema: {
       session: SESSION,
       answer: z.enum(["approve", "approve_always", "deny"]).optional(),
-      keys: z.array(z.string()).optional().describe("Raw tmux keys instead of answer, e.g. ['2'] or ['Down','Enter']"),
+      keys: z.array(z.string()).optional().describe("Raw keys instead of answer, e.g. ['2'] or ['Down','Enter']"),
     },
   }, safe(async ({ session, answer, keys }) => {
     const s = await sessions.find(session);
@@ -112,7 +111,7 @@ export function registerTools(server: McpServer) {
     let chosen = "";
     if (!k?.length) {
       const want = answer ?? "approve";
-      const menu = parseMenu(await tmux.capture(s.tmux));
+      const menu = parseMenu(await rex.capture(s.rex));
       if (menu) {
         const idx = pickOption(menu.options, want);
         if (idx < 0) throw new Error(`No "${want}" option on screen. Options: ${menu.options.map((o, i) => `${i + 1}. ${o}`).join(" | ")}. ` +
@@ -123,7 +122,7 @@ export function registerTools(server: McpServer) {
         k = approvalKeys(s.agent, want);
       }
     }
-    await tmux.sendKeys(s.tmux, ...k);
+    await rex.sendKeys(s.rex, ...k);
     sessions.recordInput(s.id, "respond");
     await sleep(1200);
     const v = await sessions.view(s);
@@ -135,7 +134,7 @@ export function registerTools(server: McpServer) {
     inputSchema: { session: SESSION, hard: z.boolean().optional() },
   }, safe(async ({ session, hard }) => {
     const s = await sessions.find(session);
-    await tmux.sendKeys(s.tmux, hard ? "C-c" : "Escape");
+    await rex.sendKeys(s.rex, hard ? "C-c" : "Escape");
     return text(`Interrupted ${s.id}.`);
   }));
 
@@ -156,7 +155,7 @@ export function registerTools(server: McpServer) {
       return text(msgs.length ? msgs.join("\n\n---\n\n") : "No assistant messages recorded yet.");
     }
     const n = lines ?? 60;
-    const out = stripAnsi(await tmux.capture(s.tmux, n)).split("\n").slice(-n).join("\n");
+    const out = stripAnsi(await rex.capture(s.rex, n)).split("\n").slice(-n).join("\n");
     return text(out || "(empty screen)");
   }));
 
@@ -210,19 +209,12 @@ export function registerTools(server: McpServer) {
   }));
 
   server.registerTool("show_session", {
-    description: "Open or focus the Ghostty window for a session on the Mac.",
+    description: "Show a session in the Rex app on the Mac.",
     inputSchema: { session: SESSION },
   }, safe(async ({ session }) => {
     const s = await sessions.find(session);
-    return text(`${await ghostty.showSession(s.tmux, s.cwd) === "opened" ? "Opened" : "Focused"} ${s.id} in Ghostty.`);
-  }));
-
-  server.registerTool("close_window", {
-    description: "Close a session's Ghostty window. The session keeps running in the background.",
-    inputSchema: { session: SESSION },
-  }, safe(async ({ session }) => {
-    const s = await sessions.find(session);
-    return text((await ghostty.closeWindow(s.tmux)) ? `Closed window for ${s.id}; it keeps running.` : `No open window for ${s.id}.`);
+    await rex.showSession(s.rex);
+    return text(`Showing ${s.id} in Rex.`);
   }));
 
   server.registerTool("kill_session", {
@@ -231,7 +223,6 @@ export function registerTools(server: McpServer) {
     annotations: { destructiveHint: true },
   }, safe(async ({ session }) => {
     const s = await sessions.find(session);
-    await ghostty.closeWindow(s.tmux).catch(() => false);
     await sessions.kill(s);
     return text(`Killed ${s.id} (${s.agent} in ${s.project}).`);
   }));
@@ -242,7 +233,7 @@ export function registerTools(server: McpServer) {
     }),
   }), { description: "Current terminal screen of a session", mimeType: "text/plain" }, async (uri, { id }) => {
     const s = await sessions.find(String(id));
-    return { contents: [{ uri: uri.href, mimeType: "text/plain", text: stripAnsi(await tmux.capture(s.tmux, 200)) }] };
+    return { contents: [{ uri: uri.href, mimeType: "text/plain", text: stripAnsi(await rex.capture(s.rex, 200)) }] };
   });
 
 }

@@ -83,7 +83,7 @@ export function pickOption(options: string[], answer: Answer): number {
   return options.findIndex(no);
 }
 
-/** tmux keys to move from the highlighted option to the target and confirm. */
+/** Keys to move from the highlighted option to the target and confirm. */
 export function menuKeys(menu: Menu, target: number): string[] {
   const d = target - menu.selected;
   return [...Array(Math.abs(d)).fill(d > 0 ? "Down" : "Up"), "Enter"];

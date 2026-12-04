@@ -1,0 +1,101 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { config } from "./config.js";
+
+const run = promisify(execFile);
+const rex = async (...args: string[]) =>
+  (await run(config.rexBin, args, { maxBuffer: 64 * 1024 * 1024 })).stdout;
+const rexJson = async (...args: string[]) => JSON.parse(await rex(...args));
+
+/** Where one agent lives in Rex: its session and the terminal block running the agent. */
+export interface RexTarget { session: string; block: string }
+
+/** Create a session with one terminal running `command` (argv) in `cwd`. The terminal stays after the agent exits. */
+export async function newSession(label: string, cwd: string, command: string[]): Promise<RexTarget> {
+  const req = {
+    label,
+    initial_windows: [{
+      window_label: "agent",
+      layout: { block: { flavor: "com.superlogical.terminal.shell", options: {
+        cwd, command, size: { columns: 200, rows: 50 }, exit: { on_completion: false },
+      } } },
+    }],
+  };
+  const res = await rexJson("api", "call", "session.create", JSON.stringify(req));
+  return { session: res.session_id, block: res.initial_windows[0].block_ids[0] };
+}
+
+export async function hasSession(t: RexTarget): Promise<boolean> {
+  try { await rex("session", "inspect", t.session, "--json"); return true; } catch { return false; }
+}
+
+/** Type literal text (no Enter). */
+export async function sendText(t: RexTarget, text: string) {
+  await rex("send", "-b", t.block, "--", text);
+}
+
+/** Press keys. Accepts Rex names (`enter`, `ctrl+c`) and the tmux-style names agents and menus use (`Enter`, `C-c`). */
+export async function sendKeys(t: RexTarget, ...keys: string[]) {
+  await rex("send-key", "-b", t.block, ...keys.map(toRexKey));
+}
+
+/** Paste a (possibly multi-line) block as a paste event, so TUIs using bracketed paste don't submit early. */
+export async function pasteText(t: RexTarget, text: string) {
+  const ev = { block_id: t.block, event: { type: "paste", payload: { text } } };
+  await rex("api", "call", "-s", t.session, "block.event", JSON.stringify(ev));
+}
+
+/** The visible screen plus `scrollback` lines of history, ANSI-free. */
+export async function capture(t: RexTarget, scrollback = 0): Promise<string> {
+  const [out, size] = await Promise.all([
+    rex("capture", "-b", t.block),
+    rexJson("block", "call", "-b", t.block, "size").catch(() => ({ rows: 50 })),
+  ]);
+  return screenTail(out, Number(size.rows) || 50, scrollback);
+}
+
+export async function paneInfo(t: RexTarget): Promise<{ dead: boolean; exitStatus?: number; command: string }> {
+  const p = await rexJson("block", "call", "-b", t.block, "process");
+  return { dead: p.last_exit != null, exitStatus: p.last_exit?.exit_code, command: p.foreground?.name ?? "" };
+}
+
+export async function killSession(t: RexTarget) {
+  await rex("kill", t.session);
+}
+
+/** Show the session in the Rex app (SB_REX_CLIENT, or the first connected app). */
+export async function showSession(t: RexTarget): Promise<string> {
+  let client = config.rexClient;
+  if (!client) {
+    const { clients = [] } = await rexJson("client", "ls", "--json");
+    const app = clients.find((c: any) => c.info?.kind === "app" && c.connection_state === "connected");
+    if (!app) throw new Error("No Rex app is connected. Open Rex on the Mac first.");
+    client = app.client_id;
+  }
+  await rex("-C", client, "do", "session.select", `session_id=${t.session}`);
+  return client;
+}
+
+const NAMED: Record<string, string> = {
+  enter: "enter", escape: "escape", up: "up", down: "down", left: "left", right: "right",
+  tab: "tab", space: "space", bspace: "backspace", backspace: "backspace",
+};
+
+/** Convert a tmux key name to Rex's key syntax; anything else passes through unchanged. */
+export function toRexKey(key: string): string {
+  const named = NAMED[key.toLowerCase()];
+  if (named) return named;
+  const mod = key.match(/^([CM])-(.+)$/);
+  if (mod) return `${mod[1] === "C" ? "ctrl" : "alt"}+${toRexKey(mod[2]).toLowerCase()}`;
+  if (/^[A-Z]$/.test(key)) return `shift+${key.toLowerCase()}`; // send-key reads bare letters as lowercase
+  return key;
+}
+
+/**
+ * Rex captures scrollback plus screen with blank rows below the last line left out, so the screen is
+ * taken to be the last `rows` lines. After a screen clear this can include some older scrollback.
+ */
+export function screenTail(captured: string, rows: number, scrollback = 0): string {
+  const lines = captured.replace(/\n$/, "").split("\n");
+  return lines.slice(-(rows + scrollback)).join("\n").replace(/\s+$/g, "");
+}

@@ -10,7 +10,7 @@ import { registerTools } from "./tools.js";
 import { SingleUserProvider } from "./auth.js";
 import { config } from "./config.js";
 
-const INSTRUCTIONS = `Controls Claude Code and Codex sessions running in tmux/Ghostty on the user's Mac.
+const INSTRUCTIONS = `Controls Claude Code and Codex sessions running in Rex on the user's Mac.
 Typical flow: list_sessions to see what's running; start_session to launch one; send_prompt to give it work;
 when a session is 'needs approval', tell the user what it wants (get_summary) and only call respond after they agree;
 wait_for_change to report when work finishes. Keep spoken replies short: say session ids, status, and the gist.`;
@@ -41,7 +41,7 @@ async function main() {
 
   const auth = requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl) });
 
-  // Stateless Streamable HTTP: a fresh server+transport per request; all state lives in tmux + ~/.switchboard.
+  // Stateless Streamable HTTP: a fresh server+transport per request; all state lives in Rex + the state dir.
   app.post("/mcp", auth, async (req: Request, res: Response) => {
     const server = buildServer();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

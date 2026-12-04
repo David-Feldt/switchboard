@@ -21,8 +21,8 @@ through the Claude app, using the Model Context Protocol.
 > *"What does it want to approve? … OK, approve it."*
 > *"Tell me when it's done."*
 
-Switchboard is a small MCP server that runs on your Mac. It launches agents in background tmux sessions
-(viewable on demand in [Ghostty](https://ghostty.org) windows), keeps track of what each one is doing, and lets any MCP client — including the Claude mobile app in voice
+Switchboard is a small MCP server that runs on your Mac. It launches agents in background Rex
+sessions (shown in the Rex app when you want), keeps track of what each one is doing, and lets any MCP client — including the Claude mobile app in voice
 mode — read their output, answer their questions and give them new work.
 
 ## ✨ Features
@@ -34,8 +34,8 @@ mode — read their output, answer their questions and give them new work.
 - **Safe approvals:** reads the actual on-screen menu and moves to the option you asked for. No blind key
   presses that could pick "No, exit".
 - **"Tell me when it's done":** waits for a turn to finish, an approval request, or an exit, then summarises it.
-- **Sessions outlive windows:** every agent runs in its own tmux session; Ghostty just displays it. Close the
-  window and it keeps working.
+- **Sessions run in the background:** every agent runs in its own Rex session on the Rex server, whether or not
+  the Rex app is showing it.
 - **Private by default:** binds to `127.0.0.1`, reachable from outside only through your Cloudflare Tunnel,
   behind OAuth with a passphrase-gated consent page.
 
@@ -46,9 +46,9 @@ flowchart LR
     A["Claude app<br/>(voice or text)"] -->|HTTPS| B["claude.ai<br/>MCP connector"]
     B -->|OAuth bearer| C["Cloudflare Tunnel"]
     C --> D["Switchboard<br/>127.0.0.1:8787"]
-    D -->|send-keys / capture-pane| E["tmux session<br/>sb-&lt;id&gt;"]
-    D -->|AppleScript| F["Ghostty window"]
-    F -. attached to .- E
+    D -->|rex send / capture| E["Rex session<br/>agent · project · id"]
+    D -->|session.select| F["Rex app"]
+    F -. shows .- E
     E --> G["claude / codex"]
     G -->|hooks / notify| H["~/.switchboard/events"]
     H --> D
@@ -56,8 +56,8 @@ flowchart LR
 
 | Piece | Role |
 |---|---|
-| **tmux** | Source of truth. Typing into and reading from sessions works with or without a window. |
-| **Ghostty** (AppleScript) | Opens, focuses and closes the window attached to each session. |
+| **Rex** (`rex` CLI) | Source of truth. Runs each agent in a terminal on the Rex server; typing and reading work whether or not the app shows it. |
+| **Rex app** | Every session appears in its sidebar; `show_session` switches the app to one. |
 | **Claude hooks / Codex `notify`** | Report prompts, tool use, notifications and finished turns, plus the agent's latest reply. |
 | **Screen detection** | Recognises approval dialogs, trust prompts, and "working" vs idle states; tested against real captures. |
 
@@ -91,8 +91,7 @@ Keeping the approval for `respond` and `kill_session` is a good idea.
 | *"Tell me when it's done."* | `wait_for_change`, then a summary of the result |
 | *"Stop it."* | `interrupt` |
 | *"What did it change?"* | `read_output` with recent replies from the transcript |
-| *"Show it on my Mac."* | `show_session` opens a Ghostty window |
-| *"Close the window but keep it running."* | `close_window` |
+| *"Show it on my Mac."* | `show_session` switches the Rex app to it |
 
 ### Tips for voice
 
@@ -108,8 +107,8 @@ Keeping the approval for `respond` and `kill_session` is a good idea.
 
 ### Requirements
 
-- macOS with [Ghostty](https://ghostty.org) **1.3+** (for its AppleScript support)
-- [tmux](https://github.com/tmux/tmux) (`brew install tmux`) and Node.js **20+**
+- macOS with Rex and its `rex` command-line tool (at `/usr/local/bin/rex`, or set `SB_REX`)
+- Node.js **20+**
 - `claude` (Claude Code) and/or `codex` on your `PATH`
 - For remote use: a domain on Cloudflare (the free plan is fine) and `cloudflared`
 
@@ -141,22 +140,20 @@ claude mcp add switchboard -- node "$PWD/dist/server.js" --stdio
 4. **Add the connector:** claude.ai → Settings → Connectors → *Add custom connector* → `https://<your-host>/mcp`.
 5. **Sign in:** a consent page opens; enter your passphrase.
 
-The first time a window opens, macOS asks whether Switchboard may control Ghostty. Click **Allow**.
-
 ## 🧰 Tools
 
 | Tool | Description |
 |---|---|
 | `list_projects` | Folders that sessions can be started in |
 | `list_sessions` | Every session with its status, last activity, pending question, and latest reply |
-| `start_session` | Launch `claude` or `codex` in a project, with optional `prompt`, `label`, `model`, `show_window` (default `false`: no window opens) |
+| `start_session` | Launch `claude` or `codex` in a project, with optional `prompt`, `label`, `model`, `show_window` (default `false`: runs in the background) |
 | `send_prompt` | Type a message and press Enter. Refuses while a dialog is open, so text can't answer it by accident |
 | `respond` | `approve`, `approve_always` or `deny`, by navigating the on-screen menu; raw `keys` also accepted |
 | `interrupt` | Escape, or Ctrl-C with `hard: true` |
 | `read_output` | The current screen, or `mode: "transcript"` for the agent's recent replies |
 | `get_summary` | A short, read-aloud summary of one session |
 | `wait_for_change` | Block until a session finishes its turn, needs approval, or exits (up to 55 s per call) |
-| `show_session` / `close_window` | Open or focus a session's Ghostty window, or close it without stopping the session |
+| `show_session` | Switch the Rex app on the Mac to a session |
 | `kill_session` | End a session for good |
 
 Sessions can be referred to by id (`a3f9`), label (`"validation"`), or project name.
@@ -174,7 +171,9 @@ precedence.
 | `SB_PROJECT_ROOTS` | `~/Projects` | Comma-separated folders. Each folder and its subfolders can host sessions |
 | `SB_PORT` | `8787` | Local port (always bound to `127.0.0.1`) |
 | `SB_ALLOW_SKIP_PERMISSIONS` | `false` | Allow `skip_permissions`, which runs agents without approval prompts |
-| `SB_TMUX` / `SB_CLAUDE` / `SB_CODEX` | `/opt/homebrew/bin/tmux` / `claude` / `codex` | Binary locations |
+| `SB_REX` / `SB_CLAUDE` / `SB_CODEX` | `/usr/local/bin/rex` / `claude` / `codex` | Binary locations |
+| `SB_REX_CLIENT` | first connected Rex app | Rex app that `show_session` switches, by label or client ID (see `rex client ls`) |
+| `SB_STATE_DIR` | `~/.switchboard` | Where sessions, events and OAuth tokens are kept. Set it as a real environment variable, not in `.env` |
 
 Folders inside a root are found by spoken name, as are folders one level deeper (for example git worktrees).
 New folders show up automatically; adding a new root needs a server restart:
@@ -206,10 +205,10 @@ Switchboard gives whoever is signed in control over coding agents on your machin
 
 | Symptom | Fix |
 |---|---|
-| No Ghostty window appears | System Settings → Privacy & Security → **Automation**: allow it to control Ghostty |
+| `show_session` says no Rex app is connected | Open the Rex app on the Mac, or set `SB_REX_CLIENT` |
 | "Folder … does not exist" or "outside the allowed folders" | Check `SB_PROJECT_ROOTS`, then restart the server |
 | Claude says it can't reach the tools | `curl https://<your-host>/healthz` should print `ok`; check `~/.switchboard/logs/` |
-| A session is stuck on a dialog | Ask *"What does it want?"* and answer it, or attach with `tmux attach -t sb-<id>` |
+| A session is stuck on a dialog | Ask *"What does it want?"* and answer it, or open the session in the Rex app |
 | Unreachable while you're away | Your Mac is probably asleep; prevent automatic sleeping |
 
 ## 🛠 Development
@@ -217,12 +216,12 @@ Switchboard gives whoever is signed in control over coding agents on your machin
 ```bash
 npm run dev          # tsc --watch
 npm test             # vitest: screen detection, menu navigation, project resolution
-tmux ls              # sb-* sessions
-tmux attach -t sb-<id>
+rex ls               # sessions are labelled "<agent> · <label or project> · <id>"
+rex capture -b <block> --trim   # block ids are in ~/.switchboard/sessions.json
 tail -f ~/.switchboard/events/*.jsonl   # hook events as they arrive
 ```
 
-State lives in `~/.switchboard/`: `sessions.json`, `events/`, `oauth.json`, `windows.json`, `logs/`.
+State lives in `~/.switchboard/`: `sessions.json`, `events/`, `oauth.json`, `logs/`.
 
 ```
 src/
@@ -231,8 +230,7 @@ src/
 ├── tools.ts        MCP tool definitions
 ├── sessions.ts     session registry, status, turn tracking
 ├── status.ts       screen classification and menu parsing
-├── tmux.ts         tmux wrapper
-├── ghostty.ts      Ghostty AppleScript wrapper
+├── rex.ts          Rex CLI wrapper
 ├── projects.ts     project roots and spoken-name resolution
 ├── hook-relay.ts   called by agent hooks; appends events
 └── agents/         launch commands and transcript reading for claude / codex
