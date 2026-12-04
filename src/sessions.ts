@@ -107,7 +107,8 @@ export async function start(o: {
     `export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"`,
     `exec ${cmd}`,
   ].join("; ");
-  const target = await rex.newSession(o.cwd, ["/bin/sh", "-c", script]);
+  // The Rex session is named after the spoken label (as given), or the project folder when there is none.
+  const target = await rex.newSession(o.label?.trim() || project, o.cwd, ["/bin/sh", "-c", script]);
   const meta: SessionMeta = {
     id, rex: target, agent: o.agent, cwd: o.cwd, project, label, createdAt: Date.now(), initialPrompt: o.prompt,
   };

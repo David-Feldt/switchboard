@@ -57,7 +57,7 @@ flowchart LR
 | Piece | Role |
 |---|---|
 | **Rex** (`rex` CLI) | Source of truth. Runs each agent in a terminal on the Rex server; typing and reading work whether or not the app shows it. |
-| **Rex app** | Every session appears in its sidebar; `show_session` switches the app to one. |
+| **Rex app** | Every session appears in its sidebar, named after its label (or project); `show_session` switches the app to one. |
 | **Claude hooks / Codex `notify`** | Report prompts, tool use, notifications and finished turns, plus the agent's latest reply. |
 | **Screen detection** | Recognises approval dialogs, trust prompts, and "working" vs idle states; tested against real captures. |
 
@@ -216,7 +216,7 @@ Switchboard gives whoever is signed in control over coding agents on your machin
 ```bash
 npm run dev          # tsc --watch
 npm test             # vitest: screen detection, menu navigation, project resolution
-rex ls               # Rex names sessions itself; ~/.switchboard/sessions.json maps ids to Rex session ids
+rex ls               # sessions are named after their label, or the project; sessions.json maps ids to Rex ids
 rex capture -b <block> --trim   # block ids are in ~/.switchboard/sessions.json
 tail -f ~/.switchboard/events/*.jsonl   # hook events as they arrive
 ```

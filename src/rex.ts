@@ -11,11 +11,12 @@ const rexJson = async (...args: string[]) => JSON.parse(await rex(...args));
 export interface RexTarget { session: string; block: string }
 
 /**
- * Create a session with one terminal running `command` (argv) in `cwd`. The terminal stays after the agent exits.
- * No labels are set, so Rex names the session itself; callers track it by the returned IDs.
+ * Create a session named `label` with one terminal running `command` (argv) in `cwd`. The terminal stays after
+ * the agent exits. The label is only for display; callers track the session by the returned IDs.
  */
-export async function newSession(cwd: string, command: string[]): Promise<RexTarget> {
+export async function newSession(label: string, cwd: string, command: string[]): Promise<RexTarget> {
   const req = {
+    label: label.slice(0, 128), // Rex's limit
     initial_windows: [{
       layout: { block: { flavor: "com.superlogical.terminal.shell", options: {
         cwd, command, size: { columns: 200, rows: 50 }, exit: { on_completion: false },
