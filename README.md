@@ -21,8 +21,8 @@ through the Claude app, using the Model Context Protocol.
 > *"What does it want to approve? … OK, approve it."*
 > *"Tell me when it's done."*
 
-Switchboard is a small MCP server that runs on your Mac. It launches agents in [Ghostty](https://ghostty.org)
-windows, keeps track of what each one is doing, and lets any MCP client — including the Claude mobile app in voice
+Switchboard is a small MCP server that runs on your Mac. It launches agents in background tmux sessions
+(viewable on demand in [Ghostty](https://ghostty.org) windows), keeps track of what each one is doing, and lets any MCP client — including the Claude mobile app in voice
 mode — read their output, answer their questions and give them new work.
 
 ## ✨ Features
@@ -82,7 +82,7 @@ Keeping the approval for `respond` and `kill_session` is a good idea.
 | You say | What happens |
 |---|---|
 | *"What projects can you see?"* | `list_projects` |
-| *"Start a Codex session in my app and ask it to add input validation."* | `start_session` opens a Ghostty window and sends the prompt |
+| *"Start a Codex session in my app and ask it to add input validation."* | `start_session` starts it in the background and sends the prompt |
 | *"Call it validation."* | Sessions can have a spoken label, so you can say *"How's validation doing?"* later |
 | *"What are my sessions doing?"* | `list_sessions`, with anything waiting on approval first |
 | *"What does it want?"* | `get_summary` reads out the pending approval dialog |
@@ -91,6 +91,7 @@ Keeping the approval for `respond` and `kill_session` is a good idea.
 | *"Tell me when it's done."* | `wait_for_change`, then a summary of the result |
 | *"Stop it."* | `interrupt` |
 | *"What did it change?"* | `read_output` with recent replies from the transcript |
+| *"Show it on my Mac."* | `show_session` opens a Ghostty window |
 | *"Close the window but keep it running."* | `close_window` |
 
 ### Tips for voice
@@ -148,7 +149,7 @@ The first time a window opens, macOS asks whether Switchboard may control Ghostt
 |---|---|
 | `list_projects` | Folders that sessions can be started in |
 | `list_sessions` | Every session with its status, last activity, pending question, and latest reply |
-| `start_session` | Launch `claude` or `codex` in a project, with optional `prompt`, `label`, `model`, `show_window` |
+| `start_session` | Launch `claude` or `codex` in a project, with optional `prompt`, `label`, `model`, `show_window` (default `false`: no window opens) |
 | `send_prompt` | Type a message and press Enter. Refuses while a dialog is open, so text can't answer it by accident |
 | `respond` | `approve`, `approve_always` or `deny`, by navigating the on-screen menu; raw `keys` also accepted |
 | `interrupt` | Escape, or Ctrl-C with `hard: true` |

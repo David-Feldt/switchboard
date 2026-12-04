@@ -55,7 +55,7 @@ export function registerTools(server: McpServer) {
   }));
 
   server.registerTool("start_session", {
-    description: "Start a new Claude Code or Codex session in a project, inside tmux, optionally showing it in a Ghostty window. " +
+    description: "Start a new Claude Code or Codex session in a project, inside tmux. It runs headless unless show_window is true. " +
       "Project can be a spoken name like 'my app'.",
     inputSchema: {
       agent: z.enum(["claude", "codex"]),
@@ -63,14 +63,14 @@ export function registerTools(server: McpServer) {
       prompt: z.string().optional().describe("First task to give the agent"),
       model: z.string().optional(),
       label: z.string().optional().describe("Short nickname to refer to this session by voice"),
-      show_window: z.boolean().optional().describe("Open a Ghostty window on the Mac (default true)"),
+      show_window: z.boolean().optional().describe("Also open a Ghostty window on the Mac (default false; use show_session later to open one)"),
       skip_permissions: z.boolean().optional().describe("Run without approval prompts. Only if the user explicitly asks."),
     },
   }, safe(async (a) => {
     const cwd = resolveProject(a.project);
     const meta = await sessions.start({ agent: a.agent, cwd, prompt: a.prompt, model: a.model, label: a.label, skipPermissions: a.skip_permissions });
     let win = "";
-    if (a.show_window !== false) {
+    if (a.show_window === true) {
       try { await ghostty.showSession(meta.tmux, cwd); win = " Opened in Ghostty."; }
       catch (e) { win = ` (Could not open Ghostty window: ${(e as Error).message.split("\n")[0]})`; }
     }
