@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { STATE_DIR } from "./config.js";
 import * as rex from "./rex.js";
 import { classifyPane, extractPrompt, type Status } from "./status.js";
-import { type Agent, launchCommand, readClaudeTranscript, shq } from "./agents/index.js";
+import { type Agent, claudeProcessInfo, launchCommand, readClaudeTranscript, shq } from "./agents/index.js";
 
 export interface SessionMeta {
   id: string;            // short id, shown to the user and used by hooks (SB_SESSION_ID)
@@ -15,6 +15,8 @@ export interface SessionMeta {
   label?: string;
   createdAt: number;
   initialPrompt?: string;
+  external?: boolean;    // found running in Rex, not started by Switchboard (no hooks; never saved)
+  pid?: number;          // external only: the agent process found in the terminal
 }
 
 export interface HookEvent { ts: number; agent: string; event: string; payload: any }
@@ -76,7 +78,7 @@ function isCodexSideTurn(e: HookEvent): boolean {
 
 /** Resolve "a3f", "claude switchboard", label, or project name to one session. */
 export async function find(ref: string): Promise<SessionMeta> {
-  const all = Object.values(load());
+  const all = [...Object.values(load()), ...(await discover())];
   const r = ref.toLowerCase().trim();
   const hits = all.filter((s) => s.id === r || s.label?.toLowerCase() === r);
   if (hits.length === 1) return hits[0];
@@ -117,6 +119,41 @@ export async function start(o: {
   return meta;
 }
 
+/**
+ * Claude Code / Codex running in Rex terminals that Switchboard didn't start, e.g. opened by hand in the Rex app.
+ * Their ids come from the terminal block, so they stay the same between calls.
+ */
+export async function discover(): Promise<SessionMeta[]> {
+  const managed = Object.values(load());
+  const mine = new Set(managed.map((s) => s.rex?.block));
+  const taken = new Set(managed.map((s) => s.id));
+  let all: { session: string; label: string }[];
+  try { all = await rex.listSessions(); } catch { return []; }
+  const perSession = await Promise.all(all.map(async ({ session, label }) => {
+    const blocks = (await rex.sessionTerminals(session).catch(() => [] as string[])).filter((b) => !mine.has(b));
+    return Promise.all(blocks.map(async (block) => {
+      const fg = await rex.foreground(block).catch(() => undefined);
+      return fg?.agent ? { session, label, block, fg } : undefined;
+    }));
+  }));
+  const found: SessionMeta[] = [];
+  for (const hit of perSession.flat()) {
+    if (!hit) continue;
+    const hex = hit.block.replace(/^block:/, "").replace(/[^0-9a-f]/gi, "").toLowerCase();
+    let id = hex.slice(-4);
+    if (taken.has(id)) id = hex.slice(-6);
+    taken.add(id);
+    const cwd = hit.fg.cwd ?? "";
+    const claude = hit.fg.agent === "claude" ? claudeProcessInfo(hit.fg.pid) : {};
+    found.push({
+      id, rex: { session: hit.session, block: hit.block }, agent: hit.fg.agent!, cwd,
+      project: path.basename(cwd) || "unknown folder", label: hit.label.toLowerCase() || undefined,
+      createdAt: claude.startedAt ?? 0, external: true, pid: hit.fg.pid,
+    });
+  }
+  return found;
+}
+
 export async function view(meta: SessionMeta): Promise<SessionView> {
   const events = readEvents(meta.id);
   const v: SessionView = { ...meta, status: "exited", lastActivity: meta.createdAt };
@@ -129,19 +166,26 @@ export async function view(meta: SessionMeta): Promise<SessionView> {
     if (e.event === "UserPromptSubmit" || e.event === "Stop") v.notification = undefined;
     if (p["last-assistant-message"]) v.lastAssistantMessage = p["last-assistant-message"]; // codex notify
   }
+  if (meta.external && meta.agent === "claude" && meta.pid) {
+    v.transcriptPath = claudeProcessInfo(meta.pid).transcriptPath;
+    try { if (v.transcriptPath) v.lastActivity = Math.max(v.lastActivity, fs.statSync(v.transcriptPath).mtimeMs); } catch { /* gone */ }
+  }
   if (meta.agent === "claude" && v.transcriptPath) {
     v.lastAssistantMessage = readClaudeTranscript(v.transcriptPath, 1)[0] ?? v.lastAssistantMessage;
   }
   if (!meta.rex || !(await rex.hasSession(meta.rex))) return v;
-  const info = await rex.paneInfo(meta.rex);
-  if (info.dead) return v;
+  if (meta.external) {
+    // The terminal outlives the agent: once it quits (or another program takes over), the session has exited.
+    const fg = await rex.foreground(meta.rex.block).catch(() => undefined);
+    if (fg?.pid !== meta.pid) return v;
+  } else if ((await rex.paneInfo(meta.rex)).dead) return v;
   const screen = await rex.capture(meta.rex);
   v.status = screen.trim() === "" ? "starting" : classifyPane(screen);
   if (v.status === "needs_approval") v.pendingPrompt = extractPrompt(screen);
   return v;
 }
 
-/** All known sessions; drops dead entries older than a day. */
+/** All known sessions plus discovered ones; drops dead entries older than a day. */
 export async function list(includeExited = false): Promise<SessionView[]> {
   const all = load();
   const views: SessionView[] = [];
@@ -152,10 +196,22 @@ export async function list(includeExited = false): Promise<SessionView[]> {
     if (v.status !== "exited" || includeExited) views.push(v);
   }
   if (dirty) save(all);
+  for (const meta of await discover()) {
+    const v = await view(meta);
+    if (v.status !== "exited") views.push(v);
+  }
   return views.sort((a, b) => b.lastActivity - a.lastActivity);
 }
 
 export async function kill(meta: SessionMeta) {
+  if (meta.external) {
+    // Not ours: stop only the agent and leave the user's terminal and Rex session alone.
+    const fg = await rex.foreground(meta.rex.block).catch(() => undefined);
+    if (fg?.pid !== meta.pid || !meta.pid) throw new Error(`Session ${meta.id} has already exited.`);
+    process.kill(meta.pid, "SIGTERM");
+    fs.rmSync(path.join(EVENTS_DIR, `${meta.id}.jsonl`), { force: true });
+    return;
+  }
   if (meta.rex && (await rex.hasSession(meta.rex))) await rex.killSession(meta.rex);
   const all = load(); delete all[meta.id]; save(all);
   await new Promise((r) => setTimeout(r, 1500)); // let the agent's SessionEnd hook land before deleting its event log

@@ -61,6 +61,47 @@ export async function paneInfo(t: RexTarget): Promise<{ dead: boolean; exitStatu
   return { dead: p.last_exit != null, exitStatus: p.last_exit?.exit_code, command: p.foreground?.name ?? "" };
 }
 
+/** Every session on the Rex server, with its display label. */
+export async function listSessions(): Promise<{ session: string; label: string }[]> {
+  const { sessions = [] } = await rexJson("ls", "--json");
+  return sessions.map((s: any) => ({ session: s.session_id, label: s.label ?? "" }));
+}
+
+const TERMINAL = "com.superlogical.terminal.shell";
+
+/** IDs of the terminal blocks in `session inspect --json` output, found anywhere in its window/layer tree. */
+export function terminalBlocks(inspect: unknown): string[] {
+  const out: string[] = [];
+  const walk = (n: any) => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!n || typeof n !== "object") return;
+    if (typeof n.block_id === "string" && n.flavor === TERMINAL && !out.includes(n.block_id)) out.push(n.block_id);
+    Object.values(n).forEach(walk);
+  };
+  walk(inspect);
+  return out;
+}
+
+export async function sessionTerminals(session: string): Promise<string[]> {
+  return terminalBlocks(await rexJson("session", "inspect", session, "--json"));
+}
+
+export interface Foreground { pid: number; agent?: "claude" | "codex"; cwd?: string }
+
+/** Which agent, if any, a block's `process` result shows in the foreground. */
+export function foregroundOf(p: any): Foreground | undefined {
+  const f = p?.foreground;
+  if (p?.last_exit != null || !f?.pid) return undefined;
+  const names = [f.argv0, f.invoked_path, f.path, f.name].filter(Boolean)
+    .map((s: string) => s.split("/").pop()!.replace(/^-/, ""));
+  const agent = names.find((n: string) => n === "claude" || n === "codex") as Foreground["agent"];
+  return { pid: f.pid, agent, cwd: f.cwd };
+}
+
+export async function foreground(block: string): Promise<Foreground | undefined> {
+  return foregroundOf(await rexJson("block", "call", "-b", block, "process"));
+}
+
 export async function killSession(t: RexTarget) {
   await rex("kill", t.session);
 }

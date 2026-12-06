@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { config, STATE_DIR } from "../config.js";
 
@@ -48,6 +49,32 @@ export function launchCommand(agent: Agent, o: LaunchOpts): string {
 export function approvalKeys(agent: Agent, answer: "approve" | "approve_always" | "deny"): string[] {
   if (agent === "claude") return { approve: ["1"], approve_always: ["2"], deny: ["Escape"] }[answer];
   return { approve: ["y"], approve_always: ["a"], deny: ["Escape"] }[answer];
+}
+
+/**
+ * For a Claude Code process Switchboard didn't start (so no hooks): Claude records each running process in
+ * ~/.claude/sessions/<pid>.json, which names its conversation; the transcript is that id's JSONL under
+ * ~/.claude/projects/<folder>/.
+ */
+export function claudeProcessInfo(pid: number): { transcriptPath?: string; startedAt?: number; name?: string } {
+  const home = path.join(os.homedir(), ".claude");
+  let info: any;
+  try { info = JSON.parse(fs.readFileSync(path.join(home, "sessions", `${pid}.json`), "utf8")); } catch { return {}; }
+  let transcriptPath: string | undefined;
+  if (typeof info.sessionId === "string" && /^[\w-]+$/.test(info.sessionId)) {
+    const projects = path.join(home, "projects");
+    const guess = path.join(projects, String(info.cwd ?? "").replace(/[^A-Za-z0-9]/g, "-"), `${info.sessionId}.jsonl`);
+    if (fs.existsSync(guess)) transcriptPath = guess;
+    else {
+      try {
+        for (const d of fs.readdirSync(projects)) {
+          const f = path.join(projects, d, `${info.sessionId}.jsonl`);
+          if (fs.existsSync(f)) { transcriptPath = f; break; }
+        }
+      } catch { /* no projects dir */ }
+    }
+  }
+  return { transcriptPath, startedAt: Number(info.startedAt) || undefined, name: info.name };
 }
 
 /** Last N assistant text messages from a Claude Code transcript JSONL. */

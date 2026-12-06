@@ -16,7 +16,7 @@ const ago = (ts: number) => {
 const clip = (s: string | undefined, n: number) => (!s ? "" : s.length > n ? s.slice(0, n) + "…" : s);
 
 function describe(v: sessions.SessionView, verbose = false): string {
-  const head = `[${v.id}] ${v.agent} in ${v.project}${v.label ? ` "${v.label}"` : ""} — ${v.status.replace("_", " ")}, active ${ago(v.lastActivity)}`;
+  const head = `[${v.id}] ${v.agent} in ${v.project}${v.label ? ` "${v.label}"` : ""}${v.external ? " (opened in Rex)" : ""} — ${v.status.replace("_", " ")}${v.lastActivity ? `, active ${ago(v.lastActivity)}` : ""}`;
   const lines = [head];
   if (v.pendingPrompt) lines.push(`  Waiting on approval:\n${v.pendingPrompt.split("\n").map((l) => "    " + l).join("\n")}`);
   else if (v.notification) lines.push(`  Notice: ${v.notification}`);
@@ -43,7 +43,7 @@ export function registerTools(server: McpServer) {
 
   server.registerTool("list_sessions", {
     description: "Show Claude Code / Codex sessions running on the Mac and what each is doing " +
-      "(working, needs_approval, waiting_input, exited). Use this first when the user asks about their sessions.",
+      "(working, needs_approval, waiting_input, exited), including ones opened by hand in Rex. Use this first when the user asks about their sessions.",
     inputSchema: { include_exited: z.boolean().optional() },
     annotations: { readOnlyHint: true },
   }, safe(async ({ include_exited }) => {
@@ -218,7 +218,8 @@ export function registerTools(server: McpServer) {
   }));
 
   server.registerTool("kill_session", {
-    description: "Permanently end a session (kills the agent process). Confirm with the user before calling.",
+    description: "Permanently end a session (kills the agent process). For sessions opened in Rex rather than started here, " +
+      "only the agent is stopped and the terminal stays. Confirm with the user before calling.",
     inputSchema: { session: SESSION },
     annotations: { destructiveHint: true },
   }, safe(async ({ session }) => {

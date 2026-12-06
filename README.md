@@ -29,6 +29,9 @@ mode — read their output, answer their questions and give them new work.
 
 - **Start agents anywhere you're allowed:** Claude Code or Codex, in a project you name out loud ("my app",
   "feature x"), with an optional first prompt.
+- **Sees agents you opened yourself:** Claude Code or Codex running in any Rex terminal shows up too, marked
+  "opened in Rex", and can be read, prompted and approved like the rest. Stopping one ends only the agent and
+  leaves your terminal open.
 - **Live status for every session:** `working`, `needs_approval`, `waiting_input`, or `exited`, from agent hooks
   combined with screen detection.
 - **Safe approvals:** reads the actual on-screen menu and moves to the option you asked for. No blind key
