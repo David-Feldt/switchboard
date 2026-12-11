@@ -34,3 +34,16 @@ are removed by the normal one-day cleanup. Their hooks still work: `hook-relay.j
 Check out `795af61` (the last tmux + Ghostty version), run `npm run build`, delete `dist/rex.js`, and restart the
 service with `launchctl kickstart -k gui/$(id -u)/com.switchboard.server`. Sessions started in Rex will no longer
 be visible to Switchboard.
+
+## 2026-12-11: Missing-pane recovery
+
+A saved session could retain a deleted pane while its parent Rex session remained alive.
+The process lookup then threw `block target ... not found`, aborting `list_sessions`
+for every session. Session views now treat explicit missing-target errors during
+process inspection or screen capture as exited; unrelated errors still surface.
+The existing exited-session cleanup remains responsible for aging out stale entries.
+
+Validation: all 33 tests passed, TypeScript build passed, and an MCP `list_sessions`
+request against the real Rex sessions returned successfully (previously reproduced
+the missing-pane error). Three regressions cover healthy-session listing beside a
+stale pane, closure during capture, and propagation of unrelated errors.

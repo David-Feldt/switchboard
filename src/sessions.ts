@@ -173,13 +173,20 @@ export async function view(meta: SessionMeta): Promise<SessionView> {
   if (meta.agent === "claude" && v.transcriptPath) {
     v.lastAssistantMessage = readClaudeTranscript(v.transcriptPath, 1)[0] ?? v.lastAssistantMessage;
   }
-  if (!meta.rex || !(await rex.hasSession(meta.rex))) return v;
-  if (meta.external) {
-    // The terminal outlives the agent: once it quits (or another program takes over), the session has exited.
-    const fg = await rex.foreground(meta.rex.block).catch(() => undefined);
-    if (fg?.pid !== meta.pid) return v;
-  } else if ((await rex.paneInfo(meta.rex)).dead) return v;
-  const screen = await rex.capture(meta.rex);
+  let screen: string;
+  try {
+    if (!meta.rex || !(await rex.hasSession(meta.rex))) return v;
+    if (meta.external) {
+      // The terminal outlives the agent: once it quits (or another program takes over), the session has exited.
+      const fg = await rex.foreground(meta.rex.block).catch(() => undefined);
+      if (fg?.pid !== meta.pid) return v;
+    } else if ((await rex.paneInfo(meta.rex)).dead) return v;
+    screen = await rex.capture(meta.rex);
+  } catch (error) {
+    // A pane can close while its parent session survives, including between inspection and capture.
+    if (rex.isMissingTarget(error)) return v;
+    throw error;
+  }
   v.status = screen.trim() === "" ? "starting" : classifyPane(screen);
   if (v.status === "needs_approval") v.pendingPrompt = extractPrompt(screen);
   return v;

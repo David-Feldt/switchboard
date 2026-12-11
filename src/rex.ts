@@ -31,6 +31,12 @@ export async function hasSession(t: RexTarget): Promise<boolean> {
   try { await rex("session", "inspect", t.session, "--json"); return true; } catch { return false; }
 }
 
+/** Only a vanished Rex target is an exited session; connection and permission errors must surface. */
+export function isMissingTarget(error: unknown): boolean {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  return typeof stderr === "string" && /^Error: (?:block|session) target "[^"\n]+" not found\s*$/m.test(stderr);
+}
+
 /** Type literal text (no Enter). */
 export async function sendText(t: RexTarget, text: string) {
   await rex("send", "-b", t.block, "--", text);
